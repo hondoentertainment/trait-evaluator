@@ -1,8 +1,29 @@
 import { available, getJson, putJson } from "./_lib/githubStore.js";
+import { createRateLimit, fail, limited, readBody, serverError } from "./_lib/http.js";
+
+const checkRate = createRateLimit(120);
+const TYPES = new Set([
+  "ab_home", "deal", "deal_cap", "export_png", "deal_delete", "demo_deal", "install_dismiss", "install_prompt",
+  "ocr_fail", "ocr_retry", "rescore_edit", "restore", "share_fallback", "share_revoke",
+  "share_server", "share_target_image", "shoe_rename", "sync", "thumb_down", "thumb_up",
+  "upgrade_redeal",
+]);
+const VERDICTS = new Set(["HIT", "STAND", "BUST"]);
+
+/** Counts only. The words of a profile are never recorded. */
+export function cleanEvent(event) {
+  if (!TYPES.has(event?.type)) return null;
+  const { verdict, n } = event.meta || {};
+  return {
+    type: event.type,
+    verdict: VERDICTS.has(verdict) ? verdict : null,
+    n: Number.isInteger(n) && n > 0 && n <= 12 ? n : null,
+  };
+}
 
 const DEFAULT_BANDS = { high: 70, low: 35 };
 
-function suggestBands(agg) {
+export function suggestBands(agg) {
   let high = Number(agg.bands?.high ?? DEFAULT_BANDS.high);
   let low = Number(agg.bands?.low ?? DEFAULT_BANDS.low);
   const up = agg.thumbsUp || 0;
@@ -23,11 +44,6 @@ function suggestBands(agg) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-  if (req.method === "OPTIONS") return res.status(204).end();
-
   try {
     if (!(await available())) {
       if (req.method === "GET") {
@@ -69,22 +85,15 @@ export default async function handler(req, res) {
     }
 
     if (req.method === "POST") {
-      let body = req.body;
-      if (typeof body === "string") {
-        try {
-          body = JSON.parse(body);
-        } catch {
-          body = {};
-        }
-      }
-      const event = body || {};
-      const type = String(event.type || "unknown").slice(0, 40);
+      const event = cleanEvent(readBody(req));
+      if (!event) return fail(res, 400, "Unknown event");
+      if (limited(checkRate, req, res)) return;
+      const { type } = event;
       const dayData = (await getJson(path)) || { events: [], counts: {} };
       dayData.counts[type] = (dayData.counts[type] || 0) + 1;
       dayData.events.push({
-        type,
+        ...event,
         t: Date.now(),
-        meta: event.meta || null,
       });
       if (dayData.events.length > 500) dayData.events = dayData.events.slice(-500);
       await putJson(path, dayData, `telemetry ${day} ${type}`);
@@ -102,7 +111,7 @@ export default async function handler(req, res) {
       if (type === "ocr_fail") agg.ocrFail++;
       if (type === "deal") {
         agg.deals++;
-        const w = event.meta?.verdict || "UNKNOWN";
+        const w = event.verdict || "UNKNOWN";
         agg.verdicts[w] = (agg.verdicts[w] || 0) + 1;
       }
       // Recompute + persist bands on every thumb/deal batch
@@ -114,8 +123,8 @@ export default async function handler(req, res) {
       return res.status(204).end();
     }
 
-    return res.status(405).json({ error: { message: "Method not allowed" } });
+    return fail(res, 405, "Method not allowed");
   } catch (err) {
-    return res.status(500).json({ error: { message: err.message || "Telemetry error" } });
+    return serverError(res, "telemetry", err);
   }
 }

@@ -89,6 +89,15 @@
     padding:12px 16px;font-weight:700;text-decoration:none;box-shadow:4px 4px 0 var(--ink);width:fit-content;
   }
   .cap-live{font-family:'Space Mono',monospace;font-size:11px;color:var(--muted);margin:6px 0 0}
+  .who{border:0;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:8px 18px}
+  .who legend{font-weight:700;margin-bottom:6px;width:100%}
+  .who label{display:flex;align-items:center;gap:7px;margin:0;font:inherit;letter-spacing:0;text-transform:none;min-height:32px;cursor:pointer}
+  .rewrite{background:var(--card);border:1.5px solid var(--ink);padding:18px;margin:18px 0}
+  .rewrite h2{font-family:'Fraunces',serif;font-size:24px;margin-bottom:10px}
+  .rewrite label{display:flex;justify-content:space-between;gap:12px;font:inherit;font-weight:700;letter-spacing:0;text-transform:none;margin:16px 0 4px}
+  .rewrite p{font-size:14px;color:var(--muted);margin-bottom:6px;line-height:1.45}
+  .rewrite textarea{min-height:0;border:1.5px solid var(--ink);padding:10px 12px;background:var(--paper)}
+  .read-note{margin:12px 0;font-size:14px;color:var(--muted);line-height:1.45}
   .composer{background:var(--card);border:1.5px solid var(--ink);border-radius:2px;padding:18px;margin:24px 0;box-shadow:6px 6px 0 var(--plum)}
   .composer.dragover{outline:2px dashed var(--plum);outline-offset:4px;background:#fff8ef}
   label{font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:8px}
@@ -205,7 +214,7 @@
   <header>
     <div class="eyebrow">Dating profile decoder</div>
     <div class="brand">Profile <em>Read</em></div>
-    <p class="sub">Two pages, one shoe: deal traits like cards, then read the full value crosswalk. Save, share, and tune the count.</p>
+    <p class="sub">Find out which lines in a dating profile say something and which are filler. Read someone else’s, or fix your own.</p>
     <a class="ab-demo" id="abDemoCta" href="/?demo=1#deal">Try the live demo →</a>
   </header>
 
@@ -266,20 +275,25 @@
 
   <div class="wrap-narrow">
     <div class="tool-mark" id="deal">Page 1 · deal the shoe</div>
-    <h1>What is that trait <em>actually</em> telling us?</h1>
-    <p class="sub">Paste text or crop a screenshot. We’ll extract traits for you to edit, then deal the shoe.</p>
+    <h1>What is that line <em>actually</em> telling us?</h1>
+    <p class="sub">Paste the lines or crop a screenshot. Each one is dealt like a card and counted for or against the profile.</p>
     <div class="bands-live" id="bandsLive">Hi-Lo bands · +1 ≥ 70 · −1 ≤ 35</div>
     <div class="cap-live" id="dealCap">Free deals today · —</div>
 
     <div class="composer" id="composer">
+      <fieldset class="who">
+        <legend>Whose profile is it?</legend>
+        <label><input type="radio" name="who" id="whoOther" checked> Someone else’s</label>
+        <label><input type="radio" name="who" id="whoMine"> Mine, help me improve it</label>
+      </fieldset>
       <label for="shoeName">Shoe name <span style="font-weight:400;letter-spacing:.08em">· optional</span></label>
       <input id="shoeName" type="text" maxlength="48" placeholder="Alex · Hinge" style="width:100%;margin-bottom:12px;padding:12px 14px;border:1.5px solid var(--ink);background:var(--card);font:inherit">
       <label for="input">Profile text <span style="font-weight:400;letter-spacing:.08em">· or screenshot</span></label>
       <textarea id="input" placeholder="Loves hiking, 6'2&quot;, entrepreneur, fluent in sarcasm, dog mom..."></textarea>
       <div class="uploadzone">
         <label class="upload-btn" for="file">⤒ Upload / crop screenshot</label>
-        <input type="file" id="file" accept="image/*" capture="environment" style="display:none">
-        <span class="hint" style="flex:1;font-size:12px">Paste with ⌘/Ctrl+V. Crop the bio before we OCR.</span>
+        <input type="file" id="file" accept="image/*" style="display:none">
+        <span class="hint" style="flex:1;font-size:12px">Paste with ⌘/Ctrl+V. Crop to the bio only: the picture is sent to an AI service to read, and is not stored.</span>
       </div>
       <div class="thumb" id="thumb">
         <img id="thumbImg" alt="">
@@ -302,14 +316,14 @@
           <textarea id="extractInput"></textarea>
           <div class="conf-list" id="confList"></div>
           <div class="photo-row">
-            <input type="checkbox" id="photoScore" checked>
-            <label for="photoScore" style="margin:0;letter-spacing:0;text-transform:none;font-family:inherit">Also score vibe from the photo (faces/lifestyle)</label>
+            <input type="checkbox" id="photoScore">
+            <label for="photoScore" style="margin:0;letter-spacing:0;text-transform:none;font-family:inherit">Also read the photo’s setting and activity, never the person’s looks</label>
           </div>
         </div>
       </div>
       <div class="row">
-        <span class="hint">Fix OCR mistakes, re-crop if needed, then deal.</span>
-        <button type="button" id="reOcrBtn" style="background:var(--paper)">Re-OCR crop</button>
+        <span class="hint">Fix reading mistakes, re-crop if needed, then deal.</span>
+        <button type="button" id="reOcrBtn" style="background:var(--paper)">Read again</button>
         <button type="button" id="cancelExtract" style="background:var(--paper)">Cancel</button>
         <button type="button" id="confirmExtract">Deal this shoe →</button>
       </div>
@@ -339,7 +353,7 @@
 <div class="modal" id="cropModal" role="dialog" aria-label="Crop screenshot">
   <div class="modal-box">
     <h2>Crop the bio</h2>
-    <p>Drag the green frame over the profile text. Tighter crops OCR better.</p>
+    <p>Drag the green frame over the profile text. Tighter crops read better.</p>
     <canvas id="cropCanvas"></canvas>
     <div class="modal-actions">
       <button type="button" id="cropApply">Use crop</button>

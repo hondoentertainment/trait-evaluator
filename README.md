@@ -1,68 +1,61 @@
 # Profile Read
 
-Deal dating-profile traits like a blackjack shoe — Hi-Lo running count, true
-count, **HIT / STAND / BUST** — then open a shareable value crosswalk.
+Paste the lines of a dating profile and see which ones say something and which are filler. Each line is dealt like a blackjack card: **+1** when it is specific, **−1** when thousands of profiles say it, **0** in between. The count calls the profile **HIT**, **STAND** or **BUST**.
 
-**Live:** https://trait-evaluator.vercel.app  
-**Demo (pin this):** https://trait-evaluator.vercel.app/demo
+Reading your own profile? Choose **Mine**, and it lists your weakest lines with suggestions. Rewrite them, read it again, and see whether the count went up.
 
-## Pages
+[Open the app](https://trait-evaluator.vercel.app) or [try the demo](https://trait-evaluator.vercel.app/demo), which needs no typing.
 
-| Path | Purpose |
-|------|---------|
-| `/` | Home + dealer (`?demo=1` auto-deal) |
-| `/crosswalk` | Value grid + PNG export |
-| `/compare` | Head-to-head + trait Δ |
-| `/landing?sid=` | Verdict-first share landing |
-| `/demo` | Cold-traffic / screenshot frames |
-| `/admin` | Telemetry ops (needs `ADMIN_SECRET`) |
-| `/s/:id` | Short share → landing (bots get OG) |
+## What it does
 
-## Features
+- Reads typed lines, or a cropped screenshot that you check before it is counted
+- Suggests a stronger version of each line
+- Saves profiles in your browser, compares two, and exports a table as an image
+- Makes short links that expire and that you can take back
+- Syncs between devices with a recovery code, and installs on a phone
 
-- Named shoes, Web Share, PWA install prompt, daily free-deal cap (12)
-- Edit & re-score without full OCR; upgrade re-deal; why-count chips
-- Short shares with expiry/revoke + dynamic OG
-- Evaluate cache + OCR/score tiers
-- A/B home copy (`profileRead.ab.v1`)
+When the AI service cannot answer, simple rules read the lines instead and the result says so. Screenshots need the AI service.
 
-## Setup
+## Run it
+
+Needs Node 20 or newer.
 
 ```bash
-vercel link
-vercel env pull .env.local
-vercel dev
-npm run smoke
+npm install
+npm start        # http://localhost:3000, no accounts or keys needed
+npm test         # unit and API tests
+npm run smoke    # checks the pages and API of the running server
 ```
 
-### Env
+## Settings
 
-| Var | Required | Notes |
-|-----|----------|-------|
-| `GITHUB_TOKEN` | yes | Fine-grained PAT; rotate if exposed |
-| `DATA_REPO` | yes | e.g. `hondoentertainment/profileread-data` |
-| AI Gateway / `XAI_API_KEY` | yes | OIDC on Vercel, or xAI key |
-| `CLERK_PUBLISHABLE_KEY` | no | Enables Sign in |
-| `ADMIN_SECRET` | no | Locks `/api/admin` |
+All are optional. Without them the app reads by rules and keeps everything in the browser. See `.env.example`.
 
-### Custom domain
+| Name | Turns on |
+| --- | --- |
+| `XAI_API_KEY` or `AI_GATEWAY_API_KEY` | AI reading and screenshots. On Vercel, AI Gateway can also work without a key |
+| `AI_MODEL` | A different model from the default |
+| `GITHUB_TOKEN` and `DATA_REPO` | Short links, sync and usage counts |
+| `CLERK_PUBLISHABLE_KEY` | A sign-in button |
+| `ADMIN_SECRET` | The usage numbers at `/admin` |
 
-`profileread.app` is available (~$9.99/yr on Vercel). Purchase + attach:
+## Privacy
 
-https://vercel.com/domains/search?q=profileread.app
+- **`DATA_REPO` must be a private repository.** Synced profiles and shared links are saved there as files. Deleting one removes the file, but the repository's history still holds it.
+- `GITHUB_TOKEN` should be a fine-grained token that can write only to that repository.
+- A recovery code gives full access to someone's synced profiles. It is sent only in a request header and never appears in shared links.
+- Lines and screenshots go to the AI service to be read. The server does not save them. Usage counts hold no profile text.
+- The AI is told to judge writing and setting, never a person's looks, age, race, height, job, faith or health.
 
-Then Project → Settings → Domains.
+## Code
 
-### Clerk
+| Path | Holds |
+| --- | --- |
+| `public/` | The pages, and their scripts in `public/js/` |
+| `public/js/hilo.js` | Counting, verdicts and feedback |
+| `public/js/local-score.js` | The rule-based reader |
+| `api/` | Vercel functions; shared code in `api/_lib/` |
+| `api/_lib/prompts.js` | The AI prompts and request checks |
+| `scripts/dev.mjs` | The local server |
 
-1. Create app at https://dashboard.clerk.com (or Vercel Marketplace → Clerk)  
-2. Copy publishable key → `vercel env add CLERK_PUBLISHABLE_KEY`  
-3. Redeploy — Sign in appears on the home account bar.
-
-## Deploy
-
-```bash
-git push
-npx vercel deploy --prod --yes
-npm run smoke
-```
+Vercel deploys `main`. After a deploy, `npm run smoke:live` checks the live site.

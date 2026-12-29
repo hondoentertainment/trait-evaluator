@@ -1,4 +1,4 @@
-const CACHE = "profile-read-v4";
+const CACHE = "profile-read-v5";
 const SHARE_CACHE = "profile-read-shares";
 const PRECACHE = [
   "/",
@@ -19,6 +19,7 @@ const PRECACHE = [
   "/js/app.js",
   "/js/store.js",
   "/js/hilo.js",
+  "/js/local-score.js",
   "/js/auth.js",
   "/js/telemetry.js",
   "/js/crosswalk-page.js",

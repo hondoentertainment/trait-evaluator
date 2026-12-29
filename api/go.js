@@ -1,8 +1,5 @@
+import { cleanId } from "./_lib/deals.js";
 import { available, getJson } from "./_lib/githubStore.js";
-
-function cleanId(id) {
-  return String(id || "").replace(/[^a-z0-9]/gi, "").slice(0, 32);
-}
 
 function isBot(ua) {
   return /bot|crawl|spider|slurp|facebookexternalhit|twitterbot|linkedinbot|discordbot|slackbot|whatsapp|telegram|preview/i.test(
@@ -53,7 +50,8 @@ export default async function handler(req, res) {
 
   let title = "Profile Read — shared shoe";
   let description = "Deal dating-profile traits like a blackjack shoe.";
-  let ogImage = `/api/og?sid=${encodeURIComponent(id)}`;
+  // Social sites do not show SVG images, so every link uses the PNG; the verdict is in the title.
+  const ogImage = "/og.png";
   let statusNote = "";
 
   if (await available()) {

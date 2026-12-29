@@ -31,6 +31,7 @@ import {
   scoreColor,
   applyFeedback,
   verdictFromTrue,
+  ownProfileRead,
   whyCount,
   bandsForTrait,
 } from "./hilo.js";
@@ -43,6 +44,7 @@ import {
   revokeServerShare,
   initClerk,
 } from "./auth.js";
+import { scoreLocally } from "./local-score.js";
 import { track, hydrateBandsFromTelemetry } from "./telemetry.js";
 
 const EXAMPLES = [
@@ -65,7 +67,7 @@ const DEMO_CROSSWALK = [
     count: 1,
     signal: "Outdoorsy without being vague — invites a real plan.",
     tags: ["green flag", "distinctive"],
-    upgrade: "Name a trail or trip.",
+    upgrade: "[Trail] at sunrise is my favorite walk",
   },
   {
     trait: "Foodie",
@@ -73,7 +75,7 @@ const DEMO_CROSSWALK = [
     count: -1,
     signal: "Low-info cliché — almost everyone eats.",
     tags: ["cliché", "low-info"],
-    upgrade: "Pick a cuisine or spot.",
+    upgrade: "I would cross town for [dish] at [place]",
   },
   {
     trait: "Dog mom",
@@ -81,7 +83,7 @@ const DEMO_CROSSWALK = [
     count: 1,
     signal: "Warm and specific enough to open a chat.",
     tags: ["green flag"],
-    upgrade: "Breed + one ritual.",
+    upgrade: "[Name] the [breed] picks the park, I bring the coffee",
   },
   {
     trait: "Just ask",
@@ -89,7 +91,7 @@ const DEMO_CROSSWALK = [
     count: -1,
     signal: "Hands the work back to the reader.",
     tags: ["low-info"],
-    upgrade: "Offer one concrete prompt.",
+    upgrade: "Ask me about [the story you always tell]",
   },
 ];
 
@@ -128,6 +130,7 @@ let cropState = null;
 let lastDeal = null;
 let dealTimer = null;
 let lastExtractMeta = [];
+let usedRules = false;
 
 function escapeHtml(s) {
   return String(s).replace(
@@ -228,39 +231,29 @@ async function hashKey(str) {
     .slice(0, 32);
 }
 
-async function callEvaluate(content, mode) {
+/** Asks the server to read a profile. It builds the prompt from what is sent here. */
+async function callEvaluate(request) {
+  const cacheKey =
+    request.mode === "score" ? await hashKey(JSON.stringify(request)) : null;
+  const cached = cacheKey && getEvalCache(cacheKey);
+  if (cached) return cached;
+
   const gate = clientAllowRequest(30);
   if (!gate.ok) {
-    throw new Error(`Client rate limit — try again in ~${gate.retryInMin} min.`);
-  }
-  let cacheKey = null;
-  if (mode === "score" && Array.isArray(content) && !content.some((b) => b.type === "image")) {
-    cacheKey = await hashKey(JSON.stringify({ mode, content }));
-    const cached = getEvalCache(cacheKey);
-    if (cached) return cached;
+    throw new Error(`Hourly limit reached. Try again in about ${gate.retryInMin} min.`);
   }
   const res = await fetch("/api/evaluate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content, mode }),
+    body: JSON.stringify(request),
   });
-  if (!res.ok) {
-    let detail = "";
-    try {
-      const j = await res.json();
-      detail = j.error?.message || JSON.stringify(j);
-    } catch {
-      detail = await res.text();
-    }
-    throw new Error(`API ${res.status}: ${detail}`);
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.text) {
+    const error = new Error(data?.error?.message || "The AI service did not answer.");
+    error.status = res.status;
+    throw error;
   }
-  const data = await res.json();
-  if (data.error) throw new Error(data.error.message || "API error");
-  let text = data.content
-    .filter((b) => b.type === "text")
-    .map((b) => b.text)
-    .join("");
-  text = text.replace(/```json|```/g, "").trim();
+  const text = data.text.replace(/```json|```/g, "").trim();
   if (cacheKey) setEvalCache(cacheKey, text);
   return text;
 }
@@ -504,39 +497,6 @@ cropCancel?.addEventListener("click", () => {
 });
 
 /* ---------- extract / score ---------- */
-function scorePrompt(traits) {
-  const list = traits.map((t, i) => `${i + 1}. ${t}`).join("\n");
-  const b = getBands();
-  return `You are a witty, perceptive dating-profile analyst.
-
-Traits (already provided as text):
-${list}
-
-For each trait, evaluate the SIGNAL it sends to a potential match.
-
-Hi-Lo shoe counts: score>=${b.high} → count 1; score<=${b.low} → count -1; else 0.
-
-Respond with ONLY a JSON array (no markdown). Each element:
-{"trait":"...","score":<0-100 int>,"signal":"...","tags":["..."],"count":1|0|-1,"upgrade":"..."}
-Be honest, specific, a little playful, never mean.`;
-}
-
-function extractPrompt() {
-  return `OCR this dating-profile screenshot. Extract EVERY stated trait / interest / self-description / bio line / prompt answer.
-Ignore UI chrome (Like, buttons, nav, other cards).
-Respond with ONLY a JSON array of objects (no markdown), max 10:
-[{"text":"exact phrase","confidence":0.0-1.0}]
-confidence = how sure you are the OCR is correct (1 = crystal clear, 0.4 = guessy).
-If nothing readable, return [].`;
-}
-
-function photoPrompt() {
-  return `Look at this dating-profile photo (not just text). Infer 1-3 lifestyle / presentation signals a match might read from the image alone (e.g. "outdoor adventure photos", "group shot energy", "polished studio look").
-Respond ONLY with JSON array:
-[{"trait":"...","score":0-100,"signal":"...","tags":["photo"],"count":1|0|-1,"upgrade":"..."}]
-Be fair, never body-shame. If the image is mostly text/UI, return [].`;
-}
-
 function normalizeExtract(raw) {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -568,42 +528,20 @@ function renderConfidence(meta) {
 async function extractFromImage() {
   statusEl.textContent = "Reading text from the screenshot…";
   statusEl.classList.add("show");
-  const content = [
-    {
-      type: "image",
-      source: { type: "base64", media_type: imageMime, data: imageData },
-    },
-    { type: "text", text: extractPrompt() },
-  ];
-  let text = await callEvaluate(content, "extract");
+  const image = { data: imageData, mime: imageMime };
   let meta = [];
-  try {
-    meta = normalizeExtract(parseJsonArray(text));
-  } catch {
-    meta = [];
-  }
-  if (!meta.length) {
-    text = await callEvaluate(
-      [
-        content[0],
-        {
-          type: "text",
-          text:
-            extractPrompt() +
-            "\nRetry carefully. Prefer any visible bio words over returning empty.",
-        },
-      ],
-      "extract"
-    );
+  for (const retry of [false, true]) {
+    const text = await callEvaluate({ mode: "extract", image, retry });
     try {
       meta = normalizeExtract(parseJsonArray(text));
     } catch {
       meta = [];
     }
+    if (meta.length) break;
   }
   if (!meta.length) {
     track("ocr_fail");
-    throw new Error("no traits");
+    throw new Error("Couldn't find any text. Crop the bio tighter, or type the lines in.");
   }
   lastExtractMeta = meta;
   return meta.map((m) => m.text);
@@ -611,18 +549,12 @@ async function extractFromImage() {
 
 async function scorePhotoSignals() {
   if (!imageData || !photoScoreEl?.checked) return [];
-  statusEl.textContent = "Reading photo vibe…";
+  statusEl.textContent = "Looking at the photo…";
   try {
-    const text = await callEvaluate(
-      [
-        {
-          type: "image",
-          source: { type: "base64", media_type: imageMime, data: imageData },
-        },
-        { type: "text", text: photoPrompt() },
-      ],
-      "photo"
-    );
+    const text = await callEvaluate({
+      mode: "photo",
+      image: { data: imageData, mime: imageMime },
+    });
     return parseJsonArray(text)
       .map((it) => normalizeItem(it))
       .filter((it) => it.trait)
@@ -636,14 +568,22 @@ async function scorePhotoSignals() {
   }
 }
 
-async function scoreTraits(traits) {
+const isMine = () => Boolean(document.getElementById("whoMine")?.checked);
+
+/** Reads the lines with AI, or with simple rules when AI cannot answer. */
+async function scoreTraits(traits, mine = isMine()) {
   statusEl.textContent = "Counting the shoe…";
   statusEl.classList.add("show");
-  const content = [{ type: "text", text: scorePrompt(traits) }];
-  const text = await callEvaluate(content, "score");
-  const parsed = parseJsonArray(text).map((it) => normalizeItem(it)).filter((it) => it.trait);
-  if (!parsed.length) throw new Error("no traits");
-  return parsed;
+  usedRules = false;
+  try {
+    const text = await callEvaluate({ mode: "score", traits, mine, bands: getBands() });
+    const parsed = parseJsonArray(text).map((it) => normalizeItem(it)).filter((it) => it.trait);
+    if (parsed.length) return parsed;
+  } catch (e) {
+    console.warn("AI reading unavailable, using rules:", e.message);
+  }
+  usedRules = true;
+  return scoreLocally(traits).map((it) => normalizeItem(it));
 }
 
 function showExtract(traits) {
@@ -692,21 +632,16 @@ async function evaluate() {
       return; // wait for confirm
     }
     traits = splitTraits(raw);
-    if (!traits.length) throw new Error("no traits");
+    if (!traits.length) throw new Error("Add at least one line first.");
     const parsed = await scoreTraits(traits);
     finishDeal(parsed);
   } catch (e) {
     console.error(e);
-    const detail = e?.message || "";
-    if (detail.includes("Rate limit") || detail.includes("rate limit")) {
-      showErr(detail);
-    } else if (imageData) {
-      showErr(
-        "Couldn't read that screenshot. Crop the bio tighter, or type the text in."
-      );
-    } else {
-      showErr("Something went wrong reading that. Try again in a moment.");
-    }
+    showErr(
+      e.status === 503
+        ? "Reading screenshots needs the AI service, which is not set up here. Type the lines in instead."
+        : e.message || "Something went wrong. Try again in a moment."
+    );
   } finally {
     goBtn.disabled = false;
     statusEl.classList.remove("show");
@@ -754,7 +689,7 @@ reOcrBtn?.addEventListener("click", async () => {
     showExtract(traits);
     track("ocr_retry");
   } catch (e) {
-    showErr("Re-OCR still empty. Crop tighter on the bio text.");
+    showErr(e.message);
   } finally {
     reOcrBtn.disabled = false;
     statusEl.classList.remove("show");
@@ -784,11 +719,14 @@ function finishDeal(items, opts = {}) {
     id: opts.reuseId || uid(),
     createdAt: opts.createdAt || Date.now(),
     name: (nameInput?.value || opts.name || "").trim().slice(0, 48),
+    mine: opts.mine ?? isMine(),
+    byRules: usedRules && !opts.sample,
+    before: opts.before,
     items,
     verdict: { word: v.word, running, trueCount: tc },
   };
   lastDeal = saveDeal(deal);
-  track("deal", { verdict: deal.verdict?.word, n: items.length, ab: getAbBucket() });
+  track("deal", { verdict: deal.verdict?.word, n: items.length });
   renderHistory();
   updateBandsLabel();
   dealAnimated(items, deal);
@@ -968,10 +906,7 @@ function dealAnimated(items, deal) {
       btn.addEventListener("click", () => {
         const agree = btn.dataset.agree === "1";
         applyFeedback(it, agree);
-        track(agree ? "thumb_up" : "thumb_down", {
-          score: it.score,
-          trait: it.trait,
-        });
+        track(agree ? "thumb_up" : "thumb_down");
         updateBandsLabel();
         el.querySelector(".feedback").innerHTML =
           '<span class="fb-label">Thanks — bands + trait memory updated</span>';
@@ -1003,6 +938,7 @@ function dealAnimated(items, deal) {
 function renderTally(running, n, deal) {
   const tc = trueCount(running, n, n);
   const v = verdictFromTrue(tc, running, n);
+  if (deal.mine) Object.assign(v, ownProfileRead(v.word));
   const num = fmtCount(running).replace("-", "−");
   const tcNum = (tc > 0 ? "+" : "") + tc.toFixed(1);
 
@@ -1027,12 +963,94 @@ function renderTally(running, n, deal) {
     </div>`;
   results.appendChild(t);
 
+  if (deal.byRules) {
+    const note = document.createElement("p");
+    note.className = "read-note";
+    note.textContent =
+      "The AI service did not answer, so simple rules read these lines. They only look at how specific each line is.";
+    results.appendChild(note);
+  }
+  if (deal.before) {
+    const was = Number(deal.before.trueCount) || 0;
+    const note = document.createElement("p");
+    note.className = "read-note";
+    note.textContent = `Last version: ${deal.before.word}, true count ${was > 0 ? "+" : ""}${was.toFixed(1)}. This version: ${v.word}, ${tcNum}.`;
+    results.appendChild(note);
+  }
+  if (deal.mine) results.appendChild(rewritePanel(deal));
+
   const next = document.createElement("div");
   next.className = "pager";
   next.innerHTML = `
     <span class="page-meta">Shoe closed · ${n} cards</span>
     <a class="nav-btn primary" href="/crosswalk?id=${encodeURIComponent(deal.id)}">See value crosswalk →</a>`;
   results.appendChild(next);
+}
+
+/** For your own profile: rewrite the weak lines, then read the new version. */
+function rewritePanel(deal) {
+  const panel = document.createElement("form");
+  panel.className = "rewrite";
+  const lines = deal.items
+    .map((it, index) => ({ it, index }))
+    .filter(({ it }) => !(it.tags || []).includes("photo"));
+  const weak = lines
+    .filter(({ it }) => it.count < 1)
+    .sort((a, b) => a.it.score - b.it.score)
+    .slice(0, 5);
+
+  panel.innerHTML = `
+    <h2>${weak.length ? "Rewrite the weakest lines" : "Every line is strong"}</h2>
+    ${weak
+      .map(
+        ({ it, index }) => `
+      <label for="rw${index}">${escapeHtml(it.trait)} <span>${it.score}</span></label>
+      <p>${escapeHtml(it.signal)}${it.upgrade ? ` Try: <em>${escapeHtml(it.upgrade)}</em>` : ""}</p>
+      <textarea id="rw${index}" data-index="${index}" rows="2" maxlength="200">${escapeHtml(it.trait)}</textarea>`
+      )
+      .join("")}
+    <div class="row">
+      ${weak.length ? '<button type="submit">Read my new version →</button>' : ""}
+      <button type="button" class="copy" style="background:var(--paper)">Copy my lines</button>
+    </div>`;
+
+  const current = () => {
+    const texts = new Map(lines.map(({ it, index }) => [index, it.trait]));
+    panel.querySelectorAll("textarea").forEach((area) =>
+      texts.set(Number(area.dataset.index), area.value.replace(/\s+/g, " ").trim())
+    );
+    return [...texts.values()].filter(Boolean);
+  };
+
+  panel.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const traits = current();
+    if (!traits.length) return;
+    clearErr();
+    panel.querySelector('[type="submit"]').disabled = true;
+    const items = await scoreTraits(traits, true);
+    statusEl.classList.remove("show");
+    input.value = traits.join("\n");
+    finishDeal(items, {
+      bypassCap: true,
+      reuseId: deal.id,
+      createdAt: deal.createdAt,
+      name: deal.name,
+      mine: true,
+      before: deal.verdict,
+    });
+    results.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  panel.querySelector(".copy").addEventListener("click", async (e) => {
+    const button = e.currentTarget;
+    try {
+      await navigator.clipboard.writeText(current().join("\n"));
+      button.textContent = "Copied";
+    } catch {
+      button.textContent = "Could not copy";
+    }
+  });
+  return panel;
 }
 
 /* ---------- wire UI ---------- */
@@ -1136,13 +1154,15 @@ async function redealWithUpgrade(deal, idx) {
     dealTimer = null;
   }
   try {
-    const parsed = await scoreTraits(nextTraits);
-    track("upgrade_redeal", { idx });
+    const parsed = await scoreTraits(nextTraits, deal.mine);
+    track("upgrade_redeal");
     finishDeal(parsed, {
       bypassCap: true,
       reuseId: deal.id,
       createdAt: deal.createdAt,
       name: deal.name,
+      mine: deal.mine,
+      before: deal.verdict,
     });
   } catch (e) {
     showErr(e.message || "Could not re-deal upgrade");
@@ -1151,21 +1171,17 @@ async function redealWithUpgrade(deal, idx) {
   }
 }
 
-async function runDemoDeal() {
+function runDemoDeal() {
   clearErr();
   const traits = DEMO_CROSSWALK.map((d) => d.trait);
   input.value = traits.join("\n");
   const nameEl = document.getElementById("shoeName");
   if (nameEl && !nameEl.value) nameEl.value = "Demo shoe";
-  try {
-    const parsed = await scoreTraits(traits);
-    finishDeal(parsed, { bypassCap: true, name: "Demo shoe" });
-  } catch {
-    finishDeal(DEMO_CROSSWALK.map((it) => normalizeItem(it)), {
-      bypassCap: true,
-      name: "Demo shoe",
-    });
-  }
+  finishDeal(DEMO_CROSSWALK.map((it) => normalizeItem(it)), {
+    bypassCap: true,
+    sample: true,
+    name: "Demo shoe",
+  });
   track("demo_deal");
 }
 
@@ -1246,13 +1262,13 @@ pullSync().then(() => renderHistory()).catch(() => {});
   const demoCta = document.getElementById("abDemoCta");
   if (bucket === "B" && sub) {
     sub.textContent =
-      "Paste a bio or crop a screenshot — get HIT / STAND / BUST in under a minute. Start with the live demo if you’re curious.";
+      "Paste a bio or crop a screenshot and get HIT, STAND or BUST in under a minute. Reading your own? It shows which lines to rewrite.";
   }
   if (demoCta) {
     demoCta.style.display = "inline-flex";
     demoCta.textContent = bucket === "B" ? "Try the live demo →" : "Watch a sample shoe →";
   }
-  track("ab_home", { bucket });
+  track("ab_home");
 })();
 
 // Partial re-score: edit one trait line without full OCR
@@ -1271,11 +1287,13 @@ document.getElementById("rescoreBtn")?.addEventListener("click", async () => {
   statusEl.textContent = "Re-scoring edited shoe…";
   statusEl.classList.add("show");
   try {
-    const parsed = await scoreTraits(traits);
+    const parsed = await scoreTraits(traits, lastDeal.mine);
     finishDeal(parsed, {
       reuseId: lastDeal.id,
       createdAt: lastDeal.createdAt,
       name: lastDeal.name,
+      mine: lastDeal.mine,
+      before: lastDeal.verdict,
       bypassCap: true,
     });
     track("rescore_edit");
@@ -1331,8 +1349,15 @@ if (params.get("redeal") === "1") {
     sessionStorage.removeItem("profileRead.pendingUpgrade");
     if (pending?.traits?.length) {
       input.value = pending.traits.join("\n");
-      scoreTraits(pending.traits)
-        .then((parsed) => finishDeal(parsed, { bypassCap: true }))
+      scoreTraits(pending.traits, pending.mine)
+        .then((parsed) =>
+          finishDeal(parsed, {
+            bypassCap: true,
+            mine: pending.mine,
+            name: pending.name,
+            before: pending.before,
+          })
+        )
         .catch(() => showErr("Could not re-deal that upgrade."));
     }
   } catch {

@@ -149,6 +149,26 @@ export function applyFeedback(item, agree) {
   return getBands();
 }
 
+/** The same verdict, worded for someone working on their own profile. */
+export function ownProfileRead(word) {
+  if (word === "HIT") {
+    return {
+      label: "Ready to post",
+      read: "Your specific lines outnumber the common ones. Polish any weak line below, then use it.",
+    };
+  }
+  if (word === "BUST") {
+    return {
+      label: "Worth a rewrite",
+      read: "Most lines could belong to anyone. Rewrite the weakest ones below and read it again.",
+    };
+  }
+  return {
+    label: "Halfway there",
+    read: "Good lines and common ones cancel out. One or two rewrites below should tip it.",
+  };
+}
+
 export function verdictFromTrue(tc, running, n) {
   const num = fmtCount(running).replace("-", "−");
   const tcNum = (tc > 0 ? "+" : "") + tc.toFixed(1);

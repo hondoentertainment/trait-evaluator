@@ -50,7 +50,7 @@ document.getElementById("load").onclick = async () => {
   const key = keyEl.value.trim();
   localStorage.setItem("profileRead.adminKey", key);
   try {
-    const res = await fetch(`/api/admin?key=${encodeURIComponent(key)}`);
+    const res = await fetch("/api/admin", { headers: { "X-Admin-Key": key } });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error?.message || "Failed");
     const a = data.aggregate || {};

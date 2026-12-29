@@ -3,17 +3,17 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Profile Read — dating profile Hi-Lo shoe counter with sync, short shares, PWA, and Grok.",
+  "description": "Reads dating-profile lines like a blackjack count, and helps rewrite the weak ones",
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "scripts": {
+    "start": "node scripts/dev.mjs",
+    "test": "node --test",
     "smoke": "node scripts/smoke.mjs",
-    "smoke:local": "node scripts/smoke.mjs http://localhost:3000"
+    "smoke:live": "node scripts/smoke.mjs https://trait-evaluator.vercel.app"
   },
   "dependencies": {
-    "@vercel/blob": "^2.6.1",
-    "@vercel/oidc": "^3.8.0",
-    "nanoid": "^6.0.0"
+    "@vercel/oidc": "^3.8.0"
   }
 }
