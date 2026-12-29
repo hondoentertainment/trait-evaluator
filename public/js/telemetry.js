@@ -22,10 +22,8 @@ export async function hydrateBandsFromTelemetry() {
     remoteBands = data.bands || null;
     if (remoteBands) {
       const fb = loadFeedback();
-      // Blend remote suggestion lightly with local
-      fb.high = Math.round(((fb.high || 70) * 2 + remoteBands.high) / 3);
-      fb.low = Math.round(((fb.low || 35) * 2 + remoteBands.low) / 3);
-      saveFeedback(fb);
+      // Start from the shared bands, but never move bands this person has tuned.
+      if (!fb.votes) saveFeedback({ ...fb, high: remoteBands.high, low: remoteBands.low });
     }
     return data;
   } catch {

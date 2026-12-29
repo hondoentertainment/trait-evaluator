@@ -36,28 +36,28 @@ const DEMO = [
     score: 82,
     signal: "Outdoorsy without being vague — invites a real plan.",
     tags: ["green flag", "distinctive"],
-    upgrade: "Name a trail or trip.",
+    upgrade: "[Trail] at sunrise is my favorite walk",
   },
   {
     trait: "Foodie",
     score: 28,
     signal: "Low-info cliché — almost everyone eats.",
     tags: ["cliché", "low-info"],
-    upgrade: "Pick a cuisine or spot.",
+    upgrade: "I would cross town for [dish] at [place]",
   },
   {
     trait: "Dog mom",
     score: 74,
     signal: "Warm and specific enough to open a chat.",
     tags: ["green flag"],
-    upgrade: "Breed + one ritual.",
+    upgrade: "[Name] the [breed] picks the park, I bring the coffee",
   },
   {
     trait: "Just ask",
     score: 18,
     signal: "Hands the work back to the reader.",
     tags: ["low-info"],
-    upgrade: "Offer one concrete prompt.",
+    upgrade: "Ask me about [the story you always tell]",
   },
 ];
 
@@ -282,10 +282,7 @@ function renderCrosswalk(deal) {
       const tr = btn.closest("tr");
       const idx = Number(tr.dataset.idx);
       applyFeedback(items[idx], btn.dataset.agree === "1");
-      track(btn.dataset.agree === "1" ? "thumb_up" : "thumb_down", {
-        score: items[idx].score,
-        trait: items[idx].trait,
-      });
+      track(btn.dataset.agree === "1" ? "thumb_up" : "thumb_down");
       deal.items = items.map((it) => normalizeItem(it));
       saveDeal(deal);
       renderCrosswalk(deal);
@@ -301,9 +298,12 @@ function renderCrosswalk(deal) {
         "profileRead.pendingUpgrade",
         JSON.stringify({
           traits: items.map((it, i) => (i === idx ? upgrade : it.trait)),
+          mine: deal.mine === true,
+          name: deal.name,
+          before: deal.verdict,
         })
       );
-      track("upgrade_redeal", { idx, from: "crosswalk" });
+      track("upgrade_redeal");
       location.href = "/?redeal=1#deal";
     });
   });
@@ -317,7 +317,7 @@ function renderCrosswalk(deal) {
   }
 
   if (revokeBtn) {
-    const sid = activeShareId || deal.shareId;
+    const sid = deal.fromShare ? null : activeShareId || deal.shareId;
     if (sid) {
       revokeBtn.style.display = "inline-block";
       revokeBtn.onclick = async () => {

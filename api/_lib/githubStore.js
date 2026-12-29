@@ -1,10 +1,7 @@
 import { randomBytes } from "node:crypto";
 
-const REPO = () =>
-  (process.env.DATA_REPO || "hondoentertainment/profileread-data").replace(
-    /[\r\n]/g,
-    ""
-  );
+// No default: a server without this setting must not write to someone's repository.
+const REPO = () => (process.env.DATA_REPO || "").replace(/[\r\n]/g, "");
 const TOKEN = () => (process.env.GITHUB_TOKEN || "").replace(/[\r\n]/g, "");
 
 function headers() {

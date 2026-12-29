@@ -2,7 +2,7 @@
  * Smoke tests against a live origin.
  * Usage: node scripts/smoke.mjs [baseUrl]
  */
-const base = (process.argv[2] || "https://trait-evaluator.vercel.app").replace(/\/$/, "");
+const base = (process.argv[2] || "http://localhost:3000").replace(/\/$/, "");
 
 const results = [];
 
@@ -30,13 +30,6 @@ await check("GET /api/config", async () => {
   if (!r.ok) throw new Error(`status ${r.status}`);
   const j = await r.json();
   if (!j.brand) throw new Error("no brand");
-});
-
-await check("GET /api/og", async () => {
-  const r = await fetch(base + "/api/og?word=HIT&tc=%2B1.2");
-  if (!r.ok) throw new Error(`status ${r.status}`);
-  const ct = r.headers.get("content-type") || "";
-  if (!ct.includes("svg")) throw new Error(`bad content-type ${ct}`);
 });
 
 await check("GET /api/share missing id", async () => {

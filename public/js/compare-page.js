@@ -70,7 +70,7 @@ function fill(selectA, selectB) {
     bEl.innerHTML = "<option value=\"\">Deal a profile first</option>";
     return;
   }
-  const opts = list.map((d) => `<option value="${d.id}">${escapeHtml(label(d))}</option>`).join("");
+  const opts = list.map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(label(d))}</option>`).join("");
   aEl.innerHTML = opts;
   bEl.innerHTML = opts;
   if (selectA && list.some((d) => d.id === selectA)) aEl.value = selectA;

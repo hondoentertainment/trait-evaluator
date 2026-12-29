@@ -1,18 +1,15 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { available, getJson } from "./_lib/githubStore.js";
 
+const digest = (value) => createHash("sha256").update(value).digest();
+
 function authorized(req) {
-  const secret = (process.env.ADMIN_SECRET || "").replace(/[\r\n]/g, "").trim();
-  if (!secret) return false;
-  const q = String(req.query.key || "").replace(/[\r\n]/g, "").trim();
-  const h = String(req.headers["x-admin-key"] || "").replace(/[\r\n]/g, "").trim();
-  return q === secret || h === secret;
+  const secret = (process.env.ADMIN_SECRET || "").trim();
+  const given = String(req.headers["x-admin-key"] || "").trim();
+  return Boolean(secret) && timingSafeEqual(digest(secret), digest(given));
 }
 
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Admin-Key");
-  if (req.method === "OPTIONS") return res.status(204).end();
   if (req.method !== "GET") {
     return res.status(405).json({ error: { message: "Method not allowed" } });
   }
@@ -20,9 +17,7 @@ export default async function handler(req, res) {
   if (!authorized(req)) {
     return res.status(401).json({
       error: {
-        message: process.env.ADMIN_SECRET
-          ? "Unauthorized"
-          : "ADMIN_SECRET not configured",
+        message: process.env.ADMIN_SECRET ? "Unauthorized" : "ADMIN_SECRET not configured",
       },
     });
   }

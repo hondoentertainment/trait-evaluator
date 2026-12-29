@@ -49,10 +49,10 @@ export function getAccount() {
 }
 
 export function restoreAccount(recovery) {
-  const formatted = formatRecovery(recovery);
-  if (formatted.replace(/-/g, "").length < 10) {
-    throw new Error("Recovery code too short");
+  if (String(recovery || "").replace(/[^A-Za-z0-9]/g, "").length !== 12) {
+    throw new Error("A recovery code has 12 letters and numbers");
   }
+  const formatted = formatRecovery(recovery);
   return persistAccount({
     id: idFromRecovery(formatted),
     recovery: formatted,
@@ -83,7 +83,7 @@ export function unlinkClerkUser() {
 
 export async function pullSync() {
   const account = getAccount();
-  const res = await fetch(`/api/sync?accountId=${encodeURIComponent(account.id)}`, {
+  const res = await fetch("/api/sync", {
     headers: { "X-Account-Id": account.id },
   });
   if (!res.ok) throw new Error("Sync pull failed");
@@ -113,11 +113,7 @@ export async function pushSync() {
       "Content-Type": "application/json",
       "X-Account-Id": account.id,
     },
-    body: JSON.stringify({
-      accountId: account.id,
-      clerkUserId: account.clerkUserId || null,
-      deals,
-    }),
+    body: JSON.stringify({ deals }),
   });
   if (!res.ok) {
     const j = await res.json().catch(() => ({}));
@@ -130,11 +126,8 @@ export async function createServerShare(deal, ttlDays = 30) {
   const account = getAccount();
   const res = await fetch("/api/share", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      deal: { ...deal, accountId: account.id },
-      ttlDays,
-    }),
+    headers: { "Content-Type": "application/json", "X-Account-Id": account.id },
+    body: JSON.stringify({ deal, ttlDays }),
   });
   if (!res.ok) {
     const j = await res.json().catch(() => ({}));
@@ -147,11 +140,7 @@ export async function revokeServerShare(id) {
   const account = getAccount();
   const res = await fetch(`/api/share?id=${encodeURIComponent(id)}`, {
     method: "DELETE",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Account-Id": account.id,
-    },
-    body: JSON.stringify({ id, accountId: account.id }),
+    headers: { "X-Account-Id": account.id },
   });
   if (!res.ok) {
     const j = await res.json().catch(() => ({}));

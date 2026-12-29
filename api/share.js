@@ -1,109 +1,66 @@
-import { available, getJson, putJson, deleteJson, shortId } from "./_lib/githubStore.js";
+import { available, deleteJson, getJson, putJson, shortId } from "./_lib/githubStore.js";
+import { cleanId, cleanItems, cleanVerdict } from "./_lib/deals.js";
+import { createRateLimit, fail, limited, readBody, serverError } from "./_lib/http.js";
 
-const DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-const MAX_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
+const checkRate = createRateLimit(30);
 
-function cleanId(id) {
-  return String(id || "").replace(/[^a-z0-9]/gi, "").slice(0, 32);
-}
+const isGone = (record) =>
+  !record || Boolean(record.revokedAt) || (record.expiresAt && Date.now() > record.expiresAt);
 
-function isExpired(record) {
-  if (!record) return true;
-  if (record.revokedAt) return true;
-  if (record.expiresAt && Date.now() > record.expiresAt) return true;
-  return false;
-}
-
-function originFrom(req) {
-  if (req.headers["x-forwarded-host"]) {
-    return `${req.headers["x-forwarded-proto"] || "https"}://${req.headers["x-forwarded-host"]}`;
-  }
-  return "";
+/** What a visitor with the link may see. The account id is the owner's sync key, so it stays out. */
+export function publicShare({ id, createdAt, expiresAt, items, verdict, name }) {
+  return { id, createdAt, expiresAt, items, verdict, name };
 }
 
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Account-Id");
-  if (req.method === "OPTIONS") return res.status(204).end();
-
   try {
-    if (!(await available())) {
-      return res.status(503).json({
-        error: { message: "Server data store not configured (GITHUB_TOKEN)." },
-      });
-    }
+    if (!(await available())) return fail(res, 503, "Short links are not set up on this server.");
 
     if (req.method === "GET") {
       const id = cleanId(req.query.id);
-      if (!id) return res.status(400).json({ error: { message: "Missing id" } });
-      const deal = await getJson(`shares/${id}.json`);
-      if (!deal || isExpired(deal)) {
-        return res.status(404).json({ error: { message: "Share not found or expired" } });
-      }
-      return res.status(200).json(deal);
+      if (!id) return fail(res, 400, "Missing id");
+      const share = await getJson(`shares/${id}.json`);
+      if (isGone(share)) return fail(res, 404, "Share not found or expired");
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(200).json(publicShare(share));
     }
 
     if (req.method === "DELETE") {
-      const id = cleanId(req.query.id || req.body?.id);
-      if (!id) return res.status(400).json({ error: { message: "Missing id" } });
-      const existing = await getJson(`shares/${id}.json`);
-      if (!existing) {
-        return res.status(404).json({ error: { message: "Share not found" } });
-      }
-      const accountId = String(
-        req.headers["x-account-id"] || req.body?.accountId || ""
-      );
-      // Soft-revoke so OG/cache can show expired; then delete file.
-      if (accountId && existing.accountId && accountId !== existing.accountId) {
-        return res.status(403).json({ error: { message: "Not your share" } });
-      }
-      existing.revokedAt = Date.now();
-      await putJson(`shares/${id}.json`, existing, `revoke share ${id}`);
+      const id = cleanId(req.query.id);
+      if (!id) return fail(res, 400, "Missing id");
+      const share = await getJson(`shares/${id}.json`);
+      if (!share) return fail(res, 404, "Share not found");
+      const accountId = String(req.headers["x-account-id"] || "");
+      if (!accountId || accountId !== share.accountId) return fail(res, 403, "Not your share");
       await deleteJson(`shares/${id}.json`, `delete share ${id}`);
       return res.status(200).json({ ok: true, id });
     }
 
     if (req.method === "POST") {
-      let body = req.body;
-      if (typeof body === "string") {
-        try {
-          body = JSON.parse(body);
-        } catch {
-          return res.status(400).json({ error: { message: "Invalid JSON" } });
-        }
-      }
-      const { deal, ttlDays } = body || {};
-      if (!deal?.items?.length) {
-        return res.status(400).json({ error: { message: "Missing deal.items" } });
-      }
-      const ttl = Math.min(
-        MAX_TTL_MS,
-        Math.max(24 * 60 * 60 * 1000, (Number(ttlDays) || 30) * 86400000)
-      );
-      const id = shortId(8);
+      if (limited(checkRate, req, res)) return;
+      const { deal, ttlDays } = readBody(req);
+      const items = cleanItems(deal?.items);
+      if (!items.length) return fail(res, 400, "Missing deal.items");
+
+      const days = Math.max(1, Math.min(90, Number(ttlDays) || 30));
+      const id = shortId(10);
       const createdAt = Date.now();
       const record = {
         id,
         createdAt,
-        expiresAt: createdAt + (Number.isFinite(ttl) ? ttl : DEFAULT_TTL_MS),
-        items: deal.items.slice(0, 12),
-        verdict: deal.verdict || null,
+        expiresAt: createdAt + days * DAY,
+        items,
+        verdict: cleanVerdict(deal.verdict),
         name: deal.name ? String(deal.name).slice(0, 48) : null,
-        accountId: deal.accountId || null,
+        accountId: cleanId(req.headers["x-account-id"], 64) || null,
       };
       await putJson(`shares/${id}.json`, record, `share ${id}`);
-      const origin = originFrom(req);
-      return res.status(201).json({
-        id,
-        url: origin ? `${origin}/s/${id}` : `/s/${id}`,
-        expiresAt: record.expiresAt,
-        ogImage: origin ? `${origin}/api/og?sid=${id}` : `/api/og?sid=${id}`,
-      });
+      return res.status(201).json({ id, url: `/s/${id}`, expiresAt: record.expiresAt });
     }
 
-    return res.status(405).json({ error: { message: "Method not allowed" } });
+    return fail(res, 405, "Method not allowed");
   } catch (err) {
-    return res.status(500).json({ error: { message: err.message || "Share error" } });
+    return serverError(res, "share", err);
   }
 }

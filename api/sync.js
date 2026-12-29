@@ -1,76 +1,49 @@
 import { available, getJson, putJson } from "./_lib/githubStore.js";
+import { cleanDeal, cleanId } from "./_lib/deals.js";
+import { createRateLimit, fail, limited, readBody, serverError } from "./_lib/http.js";
 
-function cleanAccount(id) {
-  return String(id || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+const checkRate = createRateLimit(120);
+const MAX_LIVE = 50;
+const MAX_DELETED = 20;
+
+const changedAt = (deal) => Math.max(deal?.createdAt || 0, deal?.deletedAt || 0);
+
+/** The newest version of each deal wins; old deals and old deletions fall off the end. */
+export function mergeDeals(existing, incoming) {
+  const merged = new Map(Object.entries(existing || {}));
+  for (const [rawId, raw] of Object.entries(incoming || {}).slice(0, 200)) {
+    const id = cleanId(rawId, 40);
+    const deal = id && cleanDeal(id, raw);
+    if (deal && changedAt(deal) >= changedAt(merged.get(id))) merged.set(id, deal);
+  }
+  const newest = [...merged].filter(([, d]) => d).sort((a, b) => changedAt(b[1]) - changedAt(a[1]));
+  return Object.fromEntries([
+    ...newest.filter(([, d]) => !d.deleted).slice(0, MAX_LIVE),
+    ...newest.filter(([, d]) => d.deleted).slice(0, MAX_DELETED),
+  ]);
 }
 
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Account-Id");
-  if (req.method === "OPTIONS") return res.status(204).end();
-
   try {
-    if (!(await available())) {
-      return res.status(503).json({
-        error: { message: "Server sync not configured (GITHUB_TOKEN)." },
-      });
-    }
+    if (req.method !== "GET" && req.method !== "POST") return fail(res, 405, "Method not allowed");
+    if (!(await available())) return fail(res, 503, "Sync is not set up on this server.");
 
-    const accountId = cleanAccount(
-      req.headers["x-account-id"] || req.query.accountId || req.body?.accountId
-    );
-    if (!accountId || accountId.length < 8) {
-      return res.status(400).json({ error: { message: "Invalid account id" } });
-    }
+    // The id is the secret, so it is read from a header and never from the address.
+    const accountId = cleanId(req.headers["x-account-id"], 64);
+    if (accountId.length < 8) return fail(res, 400, "Invalid account id");
+    if (limited(checkRate, req, res)) return;
 
     const path = `accounts/${accountId}.json`;
+    const existing = (await getJson(path)) || { deals: {}, updatedAt: 0 };
+    res.setHeader("Cache-Control", "no-store");
 
     if (req.method === "GET") {
-      const data = (await getJson(path)) || { accountId, deals: {}, updatedAt: 0 };
-      return res.status(200).json(data);
+      return res.status(200).json({ deals: existing.deals, updatedAt: existing.updatedAt });
     }
-
-    if (req.method === "POST") {
-      let body = req.body;
-      if (typeof body === "string") {
-        try {
-          body = JSON.parse(body);
-        } catch {
-          body = {};
-        }
-      }
-      const incoming = body?.deals || {};
-      const existing = (await getJson(path)) || { accountId, deals: {} };
-      const merged = { ...existing.deals };
-      for (const [id, deal] of Object.entries(incoming)) {
-        const prev = merged[id];
-        const incomingTs = Math.max(deal.createdAt || 0, deal.deletedAt || 0);
-        const prevTs = Math.max(prev?.createdAt || 0, prev?.deletedAt || 0);
-        if (!prev || incomingTs >= prevTs) {
-          merged[id] = deal;
-        }
-      }
-      // Drop old tombstones, cap live deals
-      const live = Object.entries(merged).filter(([, d]) => d && !d.deleted);
-      const tombs = Object.entries(merged).filter(([, d]) => d?.deleted);
-      live.sort((a, b) => (b[1].createdAt || 0) - (a[1].createdAt || 0));
-      tombs.sort((a, b) => (b[1].deletedAt || 0) - (a[1].deletedAt || 0));
-      const kept = {};
-      for (const [id, d] of live.slice(0, 50)) kept[id] = d;
-      for (const [id, d] of tombs.slice(0, 20)) kept[id] = d;
-      const record = {
-        accountId,
-        clerkUserId: body?.clerkUserId || existing.clerkUserId || null,
-        deals: kept,
-        updatedAt: Date.now(),
-      };
-      await putJson(path, record, `sync ${accountId}`);
-      return res.status(200).json(record);
-    }
-
-    return res.status(405).json({ error: { message: "Method not allowed" } });
+    const record = { deals: mergeDeals(existing.deals, readBody(req).deals), updatedAt: Date.now() };
+    await putJson(path, { accountId, ...record }, "sync account");
+    return res.status(200).json(record);
   } catch (err) {
-    return res.status(500).json({ error: { message: err.message || "Sync error" } });
+    return serverError(res, "sync", err);
   }
 }
