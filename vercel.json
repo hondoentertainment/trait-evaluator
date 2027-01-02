@@ -19,6 +19,10 @@
       "destination": "/demo.html"
     },
     {
+      "source": "/play",
+      "destination": "/play.html"
+    },
+    {
       "source": "/landing",
       "destination": "/landing.html"
     },
