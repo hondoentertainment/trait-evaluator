@@ -68,6 +68,11 @@ await check("GET /demo", async () => {
   if (!r.ok) throw new Error(`status ${r.status}`);
 });
 
+await check("GET /play", async () => {
+  const r = await fetch(base + "/play");
+  if (!r.ok) throw new Error(`status ${r.status}`);
+});
+
 await check("GET /landing", async () => {
   const r = await fetch(base + "/landing");
   if (!r.ok) throw new Error(`status ${r.status}`);

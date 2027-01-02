@@ -1,4 +1,4 @@
-const CACHE = "profile-read-v5";
+const CACHE = "profile-read-v6";
 const SHARE_CACHE = "profile-read-shares";
 const PRECACHE = [
   "/",
@@ -9,6 +9,8 @@ const PRECACHE = [
   "/compare.html",
   "/demo",
   "/demo.html",
+  "/play",
+  "/play.html",
   "/landing",
   "/landing.html",
   "/share-target.html",
@@ -24,6 +26,9 @@ const PRECACHE = [
   "/js/telemetry.js",
   "/js/crosswalk-page.js",
   "/js/compare-page.js",
+  "/js/play.js",
+  "/js/play-lines.js",
+  "/js/play-page.js",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
 ];

@@ -10,6 +10,7 @@ Reading your own profile? Choose **Mine**, and it lists your weakest lines with 
 
 - Reads typed lines, or a cropped screenshot that you check before it is counted
 - Suggests a stronger version of each line
+- Deals a daily hand at `/play`: five made-up lines, the same for everyone that day. Call each one, see why, keep a streak and share the score
 - Saves profiles in your browser, compares two, and exports a table as an image
 - Makes short links that expire and that you can take back
 - Syncs between devices with a recovery code, and installs on a phone
@@ -53,6 +54,7 @@ All are optional. Without them the app reads by rules and keeps everything in th
 | --- | --- |
 | `public/` | The pages, and their scripts in `public/js/` |
 | `public/js/hilo.js` | Counting, verdicts and feedback |
+| `public/js/play.js`, `play-lines.js` | The daily hand and its lines |
 | `public/js/local-score.js` | The rule-based reader |
 | `api/` | Vercel functions; shared code in `api/_lib/` |
 | `api/_lib/prompts.js` | The AI prompts and request checks |
